@@ -15,6 +15,7 @@ Metrics reported per pair:
 Produces a summary table + bar-chart saved to results.png
 """
 
+import os
 import random
 
 import matplotlib.pyplot as plt
@@ -230,8 +231,9 @@ def save_chart(blimp):
                 f"{bar.get_height():.0f}%", ha="center", va="bottom", fontsize=9)
 
     plt.tight_layout()
-    plt.savefig("results.png", dpi=150)
-    print("Chart saved to results.png")
+    os.makedirs("results", exist_ok=True)
+    plt.savefig("results/results.png", dpi=150)
+    print("Chart saved to results/results.png")
     plt.close()
 
 

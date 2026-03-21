@@ -13,6 +13,7 @@ and produces:
   • A 2×2 subplot chart  →  analysis.png
 """
 
+import os
 import random
 from collections import defaultdict
 
@@ -103,13 +104,56 @@ FACTORS = [
 ]
 
 
+def _bin_by_unique_values(records, factor_key, min_count=15):
+    """
+    Group records by each unique value of `factor_key` (ideal for
+    discrete / low-cardinality variables like sentence length).
+    Returns the same (bin_edges, accuracies, counts) signature.
+    Excludes bins with fewer than `min_count` samples to avoid
+    high-variance spikes in the visualization.
+    """
+    values = np.array([r[factor_key] for r in records])
+    corrects = np.array([r["correct"] for r in records])
+
+    unique_vals = np.sort(np.unique(values))
+
+    bin_edges = []
+    accuracies = []
+    counts = []
+
+    for v in unique_vals:
+        mask = values == v
+        n = mask.sum()
+        
+        if n < min_count:
+            continue
+            
+        acc = corrects[mask].mean() * 100 if n else 0.0
+
+        bin_edges.append((v, v))
+        accuracies.append(acc)
+        counts.append(int(n))
+
+    return bin_edges, accuracies, counts
+
+
+# Factors whose values are discrete integers → group by unique value
+DISCRETE_FACTORS = {"sentence_length"}
+
+
 def compute_bin_accuracies(records, factor_key, num_bins=NUM_BINS):
     """
     Bin records by quantiles of `factor_key` and return:
       bin_edges  – list of (lo, hi) tuples
       accuracies – list of accuracy (%) per bin
       counts     – list of pair counts per bin
+
+    For discrete factors (e.g. sentence_length) we group by each
+    unique value instead of forcing percentile bins.
     """
+    if factor_key in DISCRETE_FACTORS:
+        return _bin_by_unique_values(records, factor_key)
+
     values = np.array([r[factor_key] for r in records])
     corrects = np.array([r["correct"] for r in records])
 
@@ -212,8 +256,9 @@ def save_factor_plots(factor_results):
         ax.grid(axis="y", alpha=0.3)
 
     plt.tight_layout(rect=[0, 0, 1, 0.95])
-    plt.savefig("analysis.png", dpi=150)
-    print("Factor analysis chart saved to analysis.png")
+    os.makedirs("results", exist_ok=True)
+    plt.savefig("results/analysis.png", dpi=150)
+    print("Factor analysis chart saved to results/analysis.png")
     plt.close()
 
 
