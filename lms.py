@@ -15,84 +15,27 @@ Metrics reported per pair:
 Produces a summary table + bar-chart saved to results.png
 """
 
-import math
 import random
-import warnings
 
-import torch
 import matplotlib.pyplot as plt
 
-from transformers import AutoModelForCausalLM, AutoTokenizer
-
-# Attempt to import datasets; give a helpful message if missing
-try:
-    from datasets import load_dataset
-except ImportError:
-    raise SystemExit(
-        "The 'datasets' package is required.  Install it with:\n"
-        "  pip install datasets"
-    )
+from utils import (
+    MODEL_ID,
+    BLIMP_SUBSETS,
+    compute_metrics,
+    load_blimp_subset,
+    load_model,
+    probability_ratio,
+)
 
 # ── Reproducibility ──────────────────────────────────────────────────────────
 random.seed(42)
 
 # ── Configuration ────────────────────────────────────────────────────────────
-MODEL_ID = "gpt2"
 BLIMP_SAMPLES_PER_SUBSET = 100        # pairs to evaluate per BLiMP sub-dataset
-DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 # ── Load Model & Tokenizer ──────────────────────────────────────────────────
-print(f"Loading model '{MODEL_ID}' on {DEVICE} …")
-tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
-model = AutoModelForCausalLM.from_pretrained(MODEL_ID).to(DEVICE)
-model.eval()
-print("Model loaded successfully!\n")
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-#  EVALUATION HELPERS
-# ═══════════════════════════════════════════════════════════════════════════════
-
-def compute_metrics(sentence: str) -> dict:
-    """
-    Returns a dict with:
-      mean_surprisal   – average per-token negative log-likelihood
-      total_logprob    – sum of per-token log-probabilities (length-sensitive)
-      per_token        – list of (token_str, surprisal) tuples
-    """
-    inputs = tokenizer(sentence, return_tensors="pt").to(DEVICE)
-    input_ids = inputs["input_ids"]
-
-    with torch.no_grad():
-        outputs = model(**inputs)
-        logits = outputs.logits                       # (1, seq_len, vocab)
-
-    # Shift: logits[t] predicts token[t+1]
-    shift_logits = logits[:, :-1, :].contiguous()
-    shift_labels = input_ids[:, 1:].contiguous()
-
-    log_probs = torch.nn.functional.log_softmax(shift_logits, dim=-1)
-    token_log_probs = log_probs.gather(2, shift_labels.unsqueeze(-1)).squeeze(-1)  # (1, seq-1)
-
-    token_surprisals = (-token_log_probs.squeeze(0)).tolist()       # list[float]
-    total_logprob = token_log_probs.sum().item()
-    mean_surprisal = sum(token_surprisals) / len(token_surprisals)
-
-    # Human-readable token ↔ surprisal pairs
-    token_ids = input_ids.squeeze(0).tolist()
-    tokens = [tokenizer.decode([tid]) for tid in token_ids[1:]]    # skip first (no prediction)
-    per_token = list(zip(tokens, token_surprisals))
-
-    return {
-        "mean_surprisal": mean_surprisal,
-        "total_logprob": total_logprob,
-        "per_token": per_token,
-    }
-
-
-def probability_ratio(good_logprob: float, bad_logprob: float) -> float:
-    """exp(log P(good) – log P(bad))  =  P(good) / P(bad)"""
-    return math.exp(good_logprob - bad_logprob)
+model, tokenizer = load_model()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -184,33 +127,8 @@ def evaluate_handcrafted():
 #  BLiMP INTEGRATION
 # ═══════════════════════════════════════════════════════════════════════════════
 
-# Mapping: phenomenon name → BLiMP filter value (the 'linguistics_term' field)
-BLIMP_SUBSETS = [
-    {
-        "phenomenon": "Subject-Verb Agreement",
-        "filter": "anaphor_gender_agreement",
-    },
-    {
-        "phenomenon": "Reflexive Binding",
-        "filter": "anaphor_number_agreement",
-    },
-    {
-        "phenomenon": "Filler-Gap / Syntactic Islands",
-        "filter": "wh_island",
-    },
-    {
-        "phenomenon": "Negative Polarity Items (NPI)",
-        "filter": "npi_present_1",
-    },
-    {
-        "phenomenon": "Determiner-Noun Agreement",
-        "filter": "determiner_noun_agreement_1",
-    },
-]
-
-
 def evaluate_blimp():
-    """Download BLiMP sub-datasets and evaluate GPT-2 on sampled pairs."""
+    """Evaluate GPT-2 on sampled BLiMP pairs (cached locally)."""
     print("\n" + "=" * 70)
     print("  PART 2 — BLiMP BENCHMARK EVALUATION")
     print("=" * 70, "\n")
@@ -222,9 +140,7 @@ def evaluate_blimp():
         phenomenon  = entry["phenomenon"]
 
         print(f"Loading BLiMP subset: {subset_name} …")
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            ds = load_dataset("nyu-mll/blimp", subset_name, split="train")
+        ds = load_blimp_subset(subset_name)
 
         # Sample
         n = min(BLIMP_SAMPLES_PER_SUBSET, len(ds))
