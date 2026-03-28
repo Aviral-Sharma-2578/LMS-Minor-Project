@@ -1,3 +1,4 @@
 env
-data/
+data/blimp/
 __pycache__/
+presentation.txt
